@@ -36,11 +36,12 @@
 #
 # - Browse files under your home directory (default setting).
 # - View manga and images.
-# 	- Archive is suported (.zip .rar .tar.gz ...)
+# 	- Archive is suported (.zip .rar .tar.gz .cbz ...)
 # 	- Dual page mode is supported.
 # - Watch movies.
 # - Listen musics.
 # - Trash files.
+# - Bookmark archive, page and status link.
 #
 # This script is supported to work in Local Area Network (LAN).
 # ***NEVER ALLOW ACCESS TO THIS SCRIPT WITHOUT YOU!***
@@ -54,9 +55,29 @@
 # 	- Apache,....
 # - Bash
 # 	- grep, sed, cut, whoami, :,
-# - unar/lsar
-# - trash-cli
-# - locale
+# - unar/lsar (for unarchiving)
+# - trash (for trashing a file)
+# - iconv, nkf (for detecting and converting character set)
+# - locate (for searching file)
+# - convert (for image compression)
+
+function CheckCommands() {
+    NOT_EXISTS="false"
+    for cmd in grep sed cut whoami unar lsar trash iconv nkf locate convert; do
+        if ! command -v "${cmd}" >/dev/null 2>&1; then
+            echo "Command ${cmd} not found."
+            NOT_EXISTS="true"
+        fi
+    done
+    if [[ "${NOT_EXISTS}" == "true" ]]; then
+        exit
+    fi
+}
+if [[ $(CheckCommands) != "" ]]; then
+    echo "Some commands not found."
+    exit
+fi
+
 #
 # Security
 # --------
@@ -133,6 +154,11 @@
 #     Otherwise single page.
 # order=<lr or lr>
 #     In dual mode, reading page left to right or right to left.
+# w_pix=<num>
+#     Resize image width to <num> from original size.
+#     This option is used to reduce data.
+# quality=<0-100>
+#     Reduce quality of image to reduce data.
 # ```
 #
 # _________________________________________
@@ -152,34 +178,37 @@
 # Avairable options are
 #
 # ```
-# - `-h`      : Generate markdown document from this script.
-# - `--generate-readme` or `-g`
-#             : Generate README.md from `-h` option's output.
-# - `-c`      : Print default configure file.
-# - otherwise : Ignored.
+# - `--help` or `-h`            : Generate markdown document from this script.
+# - `--generate-readme` or `-g` : Generate README.md from `-h` option's output.
+# - `-c`                        : Print default configure file.
+# - otherwise                   : Ignored.
 # ```
 #
 # If options are set, this script run as non-CGI mode.
 #
+
 if [[ "$#" -ne 0 ]]; then
-	while [[ "$#" -ne 0 ]]; do
-		case "$1" in
-		-h)
-			grep "^\s*#" "$0" | tail -n+3 | sed -e 's/^\s*#\+[ ]\{0,1\}//'
-			;;
-		--generate-readme | -g)
-			bash "$0" -h >"README.md"
-			;;
-		-c)
-			PrintConfig
-			;;
-		*)
-			echo "Such option is not allowed."
-			;;
-		esac
-		shift
-	done
-	exit
+    while [[ "$#" -ne 0 ]]; do
+        case "$1" in
+        --help | -h)
+            grep "^\s*#" "$0" | tail -n+3 | sed -e 's/^\s*#\+[ ]\{0,1\}//'
+            ;;
+        --generate-readme | -g)
+            bash "$0" -h >"README.md"
+            ;;
+        -c|--config)
+            PrintConfig
+            ;;
+        --check)
+            CheckCommand
+            ;;
+        *)
+            echo "Such option do not allowed."
+            ;;
+        esac
+        shift
+    done
+    exit
 fi
 
 # ## MIME type
@@ -193,17 +222,13 @@ Content-Type: text/html
 <!-- If you run as bash, type Ctrl-D. -->
 EOF
 
+# ## Config
+#
+# FBVVWB uses these config directories and files.
 FBVVWB_CONFIG="/home/$(whoami)/.fbvvwb/config"
-function AddConfig() {
-	if [[ ! -f "${FBVVWB_CONFIG}" ]]; then
-		echo "#!/bin/bash" >"${FBVVWB_CONFIG}"
-	else
-		echo "########## Add New Config ##########"
-	fi
-	PrintConfig >>"${FBVVWB_CONFIG}"
-}
+
 function PrintConfig() {
-	cat <<EOF >"${FBVVWB_CONFIG}"
+    cat <<EOF >"${FBVVWB_CONFIG}"
 # Default top directory is defined by TOP_DIRECTORY
 #
 TOP_DIRECTORY="/home/\$(whoami)"
@@ -212,22 +237,45 @@ TOP_DIRECTORY="/home/\$(whoami)"
 #
 DISABLE_TRASH="false"
 
-# You can set read directory.
-# If you read some comic you can move it to this place.
-READ_DIRECTORY=""
-AFTER_DIRECTORY=""
+# You can add your own directory to MOVE_DIRS.
+# If you add pathes to MOVE_DIRS, new links are created. 
+# Each name of links is basename of path. It will be directory name.
+# If you click the link, that archive is move to the corresponding directory.
+# This link lead you to ask page, move or cancel.
+# trash is special command for trashing a file.
+# If you add empty string "", it is means new row.
+MOVE_DIRS=("trash")
 
 # You can add your own function
 MENU_LINKS=()
 EOF
 }
+
+function AddConfig() {
+    if [[ ! -f "${FBVVWB_CONFIG}" ]]; then
+        echo "#!/bin/bash" >"${FBVVWB_CONFIG}"
+    else
+        echo "########## Add New Config ##########"
+    fi
+    PrintConfig >>"${FBVVWB_CONFIG}"
+}
+
 if [[ ! -f "${FBVVWB_CONFIG}" ]]; then
-	AddConfig
+    AddConfig
 fi
 
 TOP_DIRECTORY=""
 FBVVWB_DIRECTORY="/home/$(whoami)/.fbvvwb"
+FBVVWB_IMG_DIRECTORY="${FBVVWB_DIRECTORY}/imgs"
+FBVVWB_CURRENT_DIR_FILES="${FBVVWB_DIRECTORY}/dir_files"
+FBVVWB_SEARCH_LIST="${FBVVWB_DIRECTORY}/search"
+FBVVWB_BOOKMARK="${FBVVWB_DIRECTORY}/bookmark"
+
 [[ ! -d "${FBVVWB_DIRECTORY}" ]] && mkdir -p "${FBVVWB_DIRECTORY}"
+[[ ! -d "${FBVVWB_IMG_DIRECTORY}" ]] && mkdir -p "${FBVVWB_IMG_DIRECTORY}"
+if [[ $(find "${FBVVWB_IMG_DIRECTORY}" -type f | wc -l) -ge 10 ]]; then
+    rm -f "${FBVVWB_IMG_DIRECTORY}/"*
+fi
 
 DISABLE_TRASH="false"
 
@@ -241,18 +289,23 @@ source "${FBVVWB_CONFIG}"
 #
 FBVVWB_IMG_LIST="${FBVVWB_DIRECTORY}/img_list"
 
-# For future use, FVVWB saves opened file name as history.
+# FVVWB saves opened file name as history.
 # Default name is `${FBVVWB_DIRECTORY}/history`
 #
 FBVVWB_MANGA_HISTORY="${FBVVWB_DIRECTORY}/history"
-if [[ ! -f "${FBVVWB_MANGA_HISTORY}" ]]; then
-	: >"${FBVVWB_MANGA_HISTORY}"
-fi
+[[ ! -f "${FBVVWB_MANGA_HISTORY}" ]] && touch "${FBVVWB_MANGA_HISTORY}"
 
 #
 # ## Parsing query
 #
 # This CGI script works by passing query.
+# Each query is separated by &.
+# Each key and value combination is combined by =.
+# For example, path=abc&page=3
+#
+# Query is passed as percent encoded string.
+# Thus you have to decode to utf-8 to treat as file path.
+#
 # If query is omitted, this script automatically complete by default value.
 # And you can manually change query options.
 #
@@ -267,25 +320,43 @@ fi
 declare -A QUERY
 
 function ParseQuery() {
-	LINE=$1
-	KEY=${LINE%%=*}
-	VALUE=${LINE##*=}
-	VALUE=${VALUE%%#*}
-	QUERY[${KEY}]=$(nkf -w --url-input <<<"${VALUE}")
+    LINE=$1
+    KEY=${LINE%%=*}
+    VALUE=${LINE##*=}
+    VALUE=${VALUE%%#*}
+    QUERY[${KEY}]=$(nkf -w --url-input <<<"${VALUE}")
 }
 
 #
 # ### Get query
 #
 for i in $(tr '&' ' ' <<<"${QUERY_STRING}"); do
-	ParseQuery "${i}"
+    ParseQuery "${i}"
 done
 #
 # ### Post query
 #
 for i in $(cat - | tr '&' ' '); do
-	ParseQuery "${i}"
+    ParseQuery "${i}"
 done
+
+# Verifycation
+PASSWORD_FILE="/home/$(users)/.httppass.txt"
+if [[ ! -f "${PASSWORD_FILE}" ]]; then
+    echo "Failed!"
+    exit
+fi
+PASSWORD=$(cat "${PASSWORD_FILE}")
+if [[ "${QUERY[username]}" != "$(users)" || "${PASSWORD}" == "${INVALID}" ]]; then
+    echo "upFailed!"
+    echo "$(users)"
+    echo "${QUERY[username]}"
+    exit
+fi
+if [[ "${QUERY[password]}" != "${PASSWORD}" ]]; then
+    echo "Failed!"
+    exit
+fi
 
 # ## For Security
 #
@@ -297,48 +368,29 @@ done
 # If symbolic link that points a dangerous place exists,
 # This script cannot prevent access to that dangerous place.
 #
-if [[ ! "${QUERY[cp]}" =~ /home/$(whoami)/.*|/mnt/.* ]]; then
-	QUERY["cp"]="${TOP_DIRECTORY}/"
-fi
-if [[ "${QUERY[cp]}" =~ \.\. ]]; then
-	QUERY["cp"]="${TOP_DIRECTORY}/"
-fi
 
-# ## Set default query (key and value) if empty
-if [[ "${QUERY[cp]}" == "" ]]; then
-	QUERY["cp"]="${TOP_DIRECTORY}/"
-fi
+# ORIGINAL_CP="${QUERY[cp]}"
+[[ "${QUERY[cp]}" =~ \.\. ]] || [[ "${QUERY[cp]}" = "" ]] && QUERY["cp"]="${TOP_DIRECTORY}/"
+
 # This two hyphen is not equal.
 # 95 is true path.
 # Maybe nkf convert 95 to 94.
 # —:E2,80,94,
 # ―:E2,80,95,
-QUERY["cp"]=$(sed -e 's/—/―/g' <<<"${QUERY[cp]}")
+#QUERY["cp"]=$(sed -e 's/—/―/g' <<<"${QUERY[cp]}")
+QUERY["cp"]="${QUERY[cp]//—//}"
 
-if [[ "${QUERY[mode]}" = "" ]]; then
-	QUERY["mode"]="browser"
-fi
+function SetDefaultOption() {
+    [[ "${QUERY[mode]}" = "" ]] && QUERY["mode"]="default"
+    [[ "${QUERY[view_mode]}" != "dual" ]] && [[ "${QUERY[view_mode]}" != "single" ]] && QUERY["view_mode"]="dual"
+    [[ "${QUERY[page]}" = "" ]] || [[ "${QUERY[page]}" -le 0 ]] && QUERY["page"]=1
+    [[ "${QUERY[percent]}" = "" ]] && QUERY["percent"]="80"
+    [[ "${QUERY[order]}" = "" ]] && QUERY["order"]="rl"
+    [[ "${QUERY[w_pix]}" = "" ]] && QUERY["w_pix"]=1000
+    [[ "${QUERY[quality]}" = "" ]] && QUERY["quality"]=20
+}
 
-case "${QUERY[view_mode]}" in
-dual | single) ;;
-*)
-	QUERY["view_mode"]="dual"
-	;;
-esac
-
-if [[ "${QUERY[percent]}" == "" ]]; then
-	QUERY["percent"]="80"
-fi
-
-# If page is not set or negative.
-# page is automatically set as 1.
-if [[ "${QUERY[page]}" == "" ]] || [[ "${QUERY[page]}" -le 0 ]]; then
-	QUERY["page"]=1
-fi
-
-if [[ "${QUERY[order]}" == "" ]]; then
-	QUERY["order"]="rl"
-fi
+SetDefaultOption
 
 CURRENT_PATH=${QUERY[cp]%/}
 
@@ -348,79 +400,72 @@ CURRENT_PATH=${QUERY[cp]%/}
 ###################
 
 function PushUpLinkNum() {
-	NUM=$1
-	QUERY["uplink"]=${QUERY["uplink"]}_${NUM}
-}
-
-function HeadUpLinkNum() {
-	echo "${QUERY[uplink]##*_}"
+    QUERY["uplink"]=${QUERY["uplink"]}_${1}
 }
 
 function PopUpLinkNum() {
-	# echo "b:${QUERY[uplink]}"
-	QUERY["uplink"]="${QUERY[uplink]%_*}"
+    QUERY["uplink"]="${QUERY[uplink]%_*}"
 }
 
 function BackLink() {
-	if [[ "${QUERY[keyword]}" = "" ]]; then
-		UpLink
-	else
-		SearchBackLink
-	fi
+    if [[ "${QUERY[keyword]}" = "" ]]; then
+        UpLink
+    else
+        SearchBackLink
+    fi
 }
 
 function UpLink() {
-	local UPLINK
-	local UPLINK_NUM
-	UPLINK_NUM="$(HeadUpLinkNum)"
-	local HASH
-	HASH=""
-	if [[ "${UPLINK_NUM}" != "" ]]; then
-		HASH="#${UPLINK_NUM}"
-	fi
-	PopUpLinkNum
-	local CURRENT_PATH
-	CURRENT_PATH=${QUERY[cp]}
-	QUERY["cp"]="${QUERY[cp]%/*}"
-	local KEYWORD=${QUERY["keyword"]}
-	unset QUERY["keyword"]
-	echo -n "<span style=\"float:left\">"
-	echo -n "<a href=\"$(QueryLink)${HASH}\">../</a>"
-	echo -n "</span>"
-	PushUpLinkNum "${UPLINK_NUM}"
-	QUERY["cp"]=${CURRENT_PATH}
-	QUERY["keyword"]=${KEYWORD}
+    local UPLINK_NUM
+    local CURRENT_PATH
+    UPLINK_NUM="${QUERY[uplink]##*_}"
+    local HASH
+    HASH=""
+    if [[ "${UPLINK_NUM}" != "" ]]; then
+        HASH="#${UPLINK_NUM}"
+    fi
+    PopUpLinkNum
+    local CURRENT_PATH
+    CURRENT_PATH=${QUERY[cp]}
+    QUERY["cp"]="${QUERY[cp]%/*}"
+    local KEYWORD=${QUERY["keyword"]}
+    unset QUERY["keyword"]
+    echo -n "<span><a href=\"$(QueryLink)${HASH}\">../</a></span>"
+    PushUpLinkNum "${UPLINK_NUM}"
+    QUERY["cp"]=${CURRENT_PATH}
+    QUERY["keyword"]=${KEYWORD}
 }
 
 function QueryLink() {
-	local LINK
-	LINK="$0?"
-	for KEY in "${!QUERY[@]}"; do
-		LINK="${LINK}&${KEY}=${QUERY[${KEY}]}"
-	done
-	echo "${LINK}"
+    local LINK
+    LINK="$0?"
+    # QUERY["cp"]=$(echo "${QUERY[cp]}" | nkf -WwMQ | sed 's/=$//g' | tr '=' '%' | tr -d '\n')
+    QUERY["cp"]=$(printf '%b\n' "${QUERY[cp]//%/\\x}")
+    QUERY["cp"]="${QUERY[cp]//#/%23}"
+    QUERY["cp"]="${QUERY[cp]//&/%26}"
+    for KEY in "${!QUERY[@]}"; do
+        VALUE=${QUERY[${KEY}]}
+        LINK="${LINK}&${KEY}=${VALUE}"
+    done
+    echo "${LINK}"
 }
 
 function UrlPath() {
-	echo "${@/\/home\//\/\~}"
+    echo "${@/\/home\//\/\~}" | sed -e 's/#/%23/g' | sed -e 's/&/%26/g'
 }
 
 # ## Trash functions
 #
 
 function TrashCommand() {
-	if [[ "${DISABLE_TRASH}" != "true" ]]; then
-		FILE="$1"
-		env XDG_DATA_HOME="/home/$(whoami)/.local/share/" trash "${FILE}"
-	fi
-}
-
-function TrashAskLink() {
-	if [[ "${DISABLE_TRASH}" != "true" ]]; then
-		QUERY["mode"]="trash_ask"
-		echo "<a href=\"$(QueryLink)\">Trash</a>"
-		unset QUERY["mode"]
-	fi
+    if [[ "${DISABLE_TRASH}" != "true" ]]; then
+        FILE="$1"
+        if [[ -f "${FILE}" ]]; then
+            env XDG_DATA_HOME="/home/$(whoami)/.local/share/" trash "${FILE}"
+        else
+            echo -n "<p>${FILE} is not exist.</p><p>Trash failed.</p>"
+        fi
+    fi
 }
 
 # File Browser
@@ -428,408 +473,566 @@ function TrashAskLink() {
 ##############
 
 function FileBrowser() {
-	# I want to add link in each folder separated by /
-	# /home/bob/hello/world.txt
-	#   link to each directory
-	echo "<h2>${CURRENT_PATH}</h2>"
-	if [[ "${CURRENT_PATH}" != "${TOP_DIRECTORY}" ]]; then
-		BackLink
-	fi
-	Menu
-	COUNTER=0
-	echo "<ul>"
-	for t in "d" "f"; do
-		# if you pipe this.
-		# sub process  is created,
-		# thus you cannot update COUNTER.
-		while read -r i; do
-			QUERY["cp"]=${i}
-			NAME=$(basename "${i}")
-			if [[ "${t}" == "d" ]]; then
-				NAME="${NAME}/"
-			fi
-			PushUpLinkNum "${COUNTER}"
-			echo "<li><a id=\"${COUNTER}\" href=\"$(QueryLink)\">${NAME}</a></li>"
-			PopUpLinkNum
-			COUNTER=$((COUNTER + 1))
-		done < <(find -L "${CURRENT_PATH}" -type "${t}" -mindepth 1 -maxdepth 1 -not -name ".*" | sort -V)
-		echo "<hr>"
-	done
-	echo "</ul>"
+    CURRENT_PATH=${QUERY[cp]}
+    # I want to add link in each folder separated by /
+    # /home/bob/hello/world.txt
+    #   link to each directory
+
+    echo -n "<h2>${CURRENT_PATH}</h2>"
+    if [[ "${CURRENT_PATH}" != "${TOP_DIRECTORY}" ]]; then
+        BackLink
+        echo -n "<br>"
+    fi
+    Menu
+    COUNTER=0
+
+    echo -n "<div><ul>"
+    for t in "d" "f"; do
+        # if you pipe this.
+        # sub process  is created,
+        # thus you cannot update COUNTER.
+        while read -r i; do
+            QUERY["cp"]=${i}
+            NAME=$(basename "${i}")
+            [[ "${t}" == "d" ]] && NAME="${NAME}/"
+            PushUpLinkNum "${COUNTER}"
+            echo -e "<li><a id=\"${COUNTER}\" href=\"$(QueryLink)\">${NAME}</a></li>\n"
+            PopUpLinkNum
+            COUNTER=$((COUNTER + 1))
+        done < <(find -L "${CURRENT_PATH}" -mindepth 1 -maxdepth 1 -type "${t}" -not -name ".*" | sort -V)
+        echo -n "<hr>"
+    done
+    echo -n "</ul></div>"
 }
 
 #
 # ImageViewer's functions
 # --------------------
 #
-function MoveToAfterDirLink() {
-	local TMP=${QUERY["mode"]}
-	QUERY["mode"]="after"
-	echo "<a href=\"$(QueryLink)\">Move to after dir</a>"
-	QUERY["mode"]="${TMP}"
+
+function MoveFileLink() {
+    local TMP=${QUERY["mode"]}
+    QUERY["mode"]="move_ask"
+    QUERY["move"]=$1
+    echo -n "<a href=\"$(QueryLink)\">$(basename "${1}")</a>"
+    unset QUERY["move"]
+    QUERY["mode"]="${TMP}"
 }
 
-
-function MoveToReadDirLink() {
-	local TMP=${QUERY["mode"]}
-	QUERY["mode"]="read"
-	echo "<a href=\"$(QueryLink)\">Move to read dir</a>"
-	QUERY["mode"]="${TMP}"
+function MoveLinks() {
+    echo -n "<table width=100%><tr><td>Move to:</td>"
+    for NAME in "${MOVE_DIRS[@]}"; do
+        if [[ "${NAME}" = "" ]]; then
+            echo -n "</tr><tr></tr><tr><td>Move to :</td>"
+            continue
+        fi
+        echo -n "<td>$(MoveFileLink "${NAME}")</td>"
+    done
+    echo -n "</tr></table>"
 }
 
-function AddToHistory() {
-	LINK=$1
-	if [[ "$(tail -n 1 "${FBVVWB_MANGA_HISTORY}")" != "${LINK}" ]]; then
-		echo "${LINK}" >>"${FBVVWB_MANGA_HISTORY}"
-	fi
+function AppendToHistory() {
+    LINK=$1
+    if [[ "$(tail -n 1 "${FBVVWB_MANGA_HISTORY}")" != "${LINK}" ]]; then
+        echo "${LINK}" >>"${FBVVWB_MANGA_HISTORY}"
+    fi
 }
 
 function CreateArcImgIdPath() {
-	if [[ ! -e "${FBVVWB_IMG_LIST}" ]] || [[ $(head -n 1 "${FBVVWB_IMG_LIST}") != "${CURRENT_PATH}" ]]; then
-		echo "unar" >"${FBVVWB_IMG_LIST}"
-		AddToHistory "${CURRENT_PATH}"
-		echo "${CURRENT_PATH}" >>"${FBVVWB_IMG_LIST}"
-		lsar "${CURRENT_PATH}" | grep -i -n -e ".jpg" -e ".jpeg" -e ".png" | sort -V -k2 -t ":" >>"${FBVVWB_IMG_LIST}"
-	fi
+    if [[ ! -e "${FBVVWB_IMG_LIST}" ]] || [[ $(head -n 1 "${FBVVWB_IMG_LIST}") != "${CURRENT_PATH}" ]]; then
+        AppendToHistory "${CURRENT_PATH}"
+        echo -e "unar\n${CURRENT_PATH}" >"${FBVVWB_IMG_LIST}"
+        lsar "${CURRENT_PATH}" | grep -i -n -e ".jpg" -e ".jpeg" -e ".png" -e ".bmp" | sort -V -k2 -t ":" >>"${FBVVWB_IMG_LIST}"
+    fi
 }
 
 function CreateDirImgIdPath() {
-	C_DIR="${CURRENT_PATH}"
-	if [[ -f "${CURRENT_PATH}" ]]; then
-		C_DIR=${CURRENT_PATH%\/*}
-	elif [[ -d "${CURRENT_PATH}" ]]; then
-		C_DIR=${CURRENT_PATH}
-	else
-		return
-	fi
-	# echo "<!--C_DIR=${C_DIR}-->"
-	DIR=$(head -n 1 "${FBVVWB_IMG_LIST}")
-	if [[ ! -e "${FBVVWB_IMG_LIST}" ]] || [[ "${DIR}" != "${C_DIR}" ]]; then
-		echo "img" >"${FBVVWB_IMG_LIST}"
-		echo "${C_DIR}" >>"${FBVVWB_IMG_LIST}"
-		find -L "${C_DIR}" -type f -mindepth 1 -maxdepth 1 -not -name ".*" | grep -n -i -e ".jpg" -e ".jpeg" -e ".png" -e ".gif" | sort -V -k2 -t':' >>"${FBVVWB_IMG_LIST}"
-	fi
-	PAGE=$(grep -n "${CURRENT_PATH}" "${FBVVWB_IMG_LIST}" | cut -d':' -f1)
-	# Because, first line is directory name.
-	PAGE=$((PAGE - 2))
-	QUERY["page"]=${PAGE}
+    C_DIR="${CURRENT_PATH}"
+    if [[ -f "${CURRENT_PATH}" ]]; then
+        C_DIR=${CURRENT_PATH%\/*}
+    elif [[ -d "${CURRENT_PATH}" ]]; then
+        C_DIR=${CURRENT_PATH}
+    else
+        return
+    fi
+    DIR=$(head -n 1 "${FBVVWB_IMG_LIST}")
+    if [[ ! -e "${FBVVWB_IMG_LIST}" ]] || [[ "${DIR}" != "${C_DIR}" ]]; then
+        echo -e "img\n${C_DIR}" >"${FBVVWB_IMG_LIST}"
+        find -L "${C_DIR}" -type f -mindepth 1 -maxdepth 1 -not -name ".*" | grep -n -i -e ".jpg" -e ".jpeg" -e ".png" -e ".gif" -e ".bmp" | sort -V -k2 -t':' >>"${FBVVWB_IMG_LIST}"
+    fi
+    PAGE=$(grep -n "${CURRENT_PATH}" "${FBVVWB_IMG_LIST}" | cut -d':' -f1)
+    # Because, first line is directory name.
+    PAGE=$((PAGE - 2))
+    QUERY["page"]=${PAGE}
 }
 
 function GetImgListMax() {
-	if [[ ${IMG_MAX} == "" ]]; then
-		IMG_MAX=$(($(wc -l "${FBVVWB_IMG_LIST}" | cut -d' ' -f1) - 2))
-	fi
-	echo "${IMG_MAX}"
+    if [[ ${IMG_MAX} == "" ]]; then
+        IMG_MAX=$(($(wc -l "${FBVVWB_IMG_LIST}" | cut -d' ' -f1) - 2))
+    fi
+    echo "${IMG_MAX}"
 }
 
 function GetImgIdPath() {
-	local PAGE=$1
-	head -n $((PAGE + 2)) "${FBVVWB_IMG_LIST}" | tail -n 1
+    local PAGE=$1
+    head -n $((PAGE + 2)) "${FBVVWB_IMG_LIST}" | tail -n 1
 }
 
 function GetImgPath() {
-	local PAGE=$1
-	local NUM=$2
-	local IMG_NAME
-	local IMG_PATH
-	local IMG_ID_PATH
-	local IMG_ID
-	#echo -n "<!- page=${PAGE}->"
+    local PAGE=$1
+    local NUM=$2
+    local IMG_NAME
+    local IMG_PATH
+    local IMG_ID_PATH
+    local IMG_ID
 
-	TARGET="$(head -n 2 "${FBVVWB_IMG_LIST}" | tail -n 1)"
+    TARGET="$(head -n 2 "${FBVVWB_IMG_LIST}" | tail -n 1)"
 
-	case "$(head -n 1 "${FBVVWB_IMG_LIST}")" in
-	unar)
-		IMG_ID_PATH=$(GetImgIdPath "${PAGE}")
-		IMG_ID=$(cut -d':' -f1 <<<"${IMG_ID_PATH}")
-		IMG_PATH=$(cut -d':' -f2 <<<"${IMG_ID_PATH}")
-		EXT=${IMG_PATH##*.}
-		IMG_NAME="${FBVVWB_DIRECTORY}/img_${NUM}.${EXT}"
-		IMG_ID=$((IMG_ID - 2))
-		unar "${TARGET}" -i "${IMG_ID}" -q -o - >"${IMG_NAME}"
-		echo "${IMG_NAME}"
-		;;
-	pdf)
-		local TMP="${FBVVWB_DIRECTORY}/img_tmp"
-		EXT="png"
-		pdftoppm -png -f "${PAGE}" -l "${PAGE}" "${TARGET}" "${TMP}" 2>&1
-		IMG_NAME="${FBVVWB_DIRECTORY}/img_${NUM}.${EXT}"
-		mv "${TMP}-${PAGE}.${EXT}" "${IMG_NAME}"
-		echo "${IMG_NAME}"
-		;;
-	img)
-		IMG_ID_PATH=$(GetImgIdPath "${PAGE}")
-		IMG_ID=$(cut -d':' -f1 <<<"${IMG_ID_PATH}")
-		IMG_PATH=$(cut -d':' -f2 <<<"${IMG_ID_PATH}")
-		echo "${IMG_PATH}"
-		;;
-	*) ;;
+    case "$(head -n 1 "${FBVVWB_IMG_LIST}")" in
+    unar)
+        IMG_ID_PATH=$(GetImgIdPath "${PAGE}")
+        IMG_ID=$(cut -d':' -f1 <<<"${IMG_ID_PATH}")
+        IMG_PATH=$(cut -d':' -f2 <<<"${IMG_ID_PATH}")
+        EXT=${IMG_PATH##*.}
+        IMG_NAME="$(mktemp -p "${FBVVWB_IMG_DIRECTORY}" --suffix=".${EXT}")"
+        chmod a+r "${IMG_NAME}"
+        IMG_ID=$((IMG_ID - 2))
+        unar "${TARGET}" -i "${IMG_ID}" -q -o - >"${IMG_NAME}"
+        convert -resize "${QUERY[w_pix]}x>" -quality "${QUERY[quality]}%" "${IMG_NAME}" "${IMG_NAME}.jpg"
+        echo "${IMG_NAME}.jpg"
+        ;;
+    pdf)
+        local TMP="${FBVVWB_DIRECTORY}/img_tmp"
+        EXT="png"
+        pdftoppm -png -f "${PAGE}" -l "${PAGE}" "${TARGET}" "${TMP}" 2>&1
+        IMG_NAME="${FBVVWB_DIRECTORY}/img_${NUM}.${EXT}"
+        mv "${TMP}-${PAGE}.${EXT}" "${IMG_NAME}"
+        echo "${IMG_NAME}"
+        ;;
+    img)
+        IMG_ID_PATH=$(GetImgIdPath "${PAGE}")
+        IMG_ID=$(cut -d':' -f1 <<<"${IMG_ID_PATH}")
+        IMG_PATH=$(cut -d':' -f2 <<<"${IMG_ID_PATH}")
+        echo "${IMG_PATH}"
+        ;;
+    *) ;;
 
-	esac
+    esac
 }
 
 function PageLink() {
-	local PAGE=$1
-	local NAME=$2
-	local CURRENT_PATH
-	if [[ "${PAGE}" -ge 1 ]] && [[ "${PAGE}" -le "$(GetImgListMax)" ]]; then
-		TMP=${QUERY["page"]}
-		QUERY["page"]=${PAGE}
-		if [[ "${QUERY[mode]}" = "image_viewer" ]]; then
-			CURRENT_PATH=${QUERY["cp"]}
-			#IMG_PATH=$(cut -d':' -f2 <<<"${IMG_ID_PATH}")
-			IMG_PATH=$(GetImgPath "${PAGE}" "0")
-			QUERY["cp"]=${IMG_PATH}
-		fi
-		echo -n "<a href=\"$(QueryLink)\">${NAME}</a>"
-		QUERY["page"]=$TMP
-		if [[ "${QUERY[mode]}" = "image_viewer" ]]; then
-			QUERY["cp"]=${CURRENT_PATH}
-		fi
-	else
-		echo -n "${NAME}"
-	fi
+    local PAGE=$1
+    local NAME=$2
+    local CURRENT_PATH
+    if [[ "${PAGE}" -ge 1 ]] && [[ "${PAGE}" -le "$(GetImgListMax)" ]]; then
+        TMP=${QUERY["page"]}
+        QUERY["page"]=${PAGE}
+        if [[ "${QUERY[mode]}" = "image_viewer" ]]; then
+            CURRENT_PATH=${QUERY["cp"]}
+            #IMG_PATH=$(cut -d':' -f2 <<<"${IMG_ID_PATH}")
+            IMG_PATH=$(GetImgPath "${PAGE}" "0")
+            QUERY["cp"]=${IMG_PATH}
+        fi
+        echo -n "<a href=\"$(QueryLink)\">${NAME}</a>"
+        QUERY["page"]=$TMP
+        if [[ "${QUERY[mode]}" = "image_viewer" ]]; then
+            QUERY["cp"]=${CURRENT_PATH}
+        fi
+    else
+        echo -n "${NAME}"
+    fi
 }
 
 function HeadLink() {
-	if [[ "${QUERY[page]}" -ne 1 ]]; then
-		PageLink "1" "Head"
-	else
-		echo -n "Head"
-	fi
+    if [[ "${QUERY[page]}" -ne 1 ]]; then
+        PageLink "1" "Head"
+    else
+        echo -n "Head"
+    fi
 }
 
 function TailLink() {
-	local PAGE
-	PAGE=$(GetImgListMax)
-	if [[ "${QUERY[view_mode]}" = "dual" ]]; then
-		OFFSET=1
-	else
-		OFFSET=0
-	fi
-	if [[ $((QUERY[page] + OFFSET)) -le ${PAGE} ]]; then
-		PageLink "${PAGE}" "Tail"
-	else
-		echo "Tail"
-	fi
+    local PAGE
+    PAGE=$(GetImgListMax)
+    if [[ "${QUERY[view_mode]}" = "dual" ]]; then
+        OFFSET=1
+    else
+        OFFSET=0
+    fi
+    if [[ $((QUERY[page] + OFFSET)) -le ${PAGE} ]]; then
+        PageLink "${PAGE}" "Tail"
+    else
+        echo "Tail"
+    fi
 }
 
 function JumpLink() {
-	local OFFSET=$1
-	local PLACE=$2
-	#echo -n "<span width=100% style=\"float:${PLACE}\">"
-	PageLink "$((QUERY[page] + OFFSET))" "${OFFSET}"
-	#echo -n "</span>"
+    local OFFSET=$1
+    PageLink "$((QUERY[page] + OFFSET))" "${OFFSET}"
 }
 
 function NextLink() {
-	#local PLACE=$1
-	#echo -n "<span style=\"float:${PLACE}\">"
-	if [[ "${QUERY[view_mode]}" = "dual" ]]; then
-		OFFSET=2
-	else
-		OFFSET=1
-	fi
-	PageLink "$((QUERY[page] + OFFSET))" "Next"
-	#echo -n "</span>"
+    #local PLACE=$1
+    #echo -n "<span style=\"float:${PLACE}\">"
+    if [[ "${QUERY[view_mode]}" = "dual" ]]; then
+        OFFSET=2
+    else
+        OFFSET=1
+    fi
+    PageLink "$((QUERY[page] + OFFSET))" "Next"
+    #echo -n "</span>"
 }
 
 function PrevLink() {
-	#local PLACE=$1
-	#echo -n "<span style=\"float:${PLACE}\">"
-	if [[ "${QUERY[view_mode]}" = "dual" ]]; then
-		OFFSET=2
-	else
-		OFFSET=1
-	fi
-	PageLink "$((QUERY[page] - OFFSET))" "Prev"
-	#echo -n "</span>"
+    #local PLACE=$1
+    #echo -n "<span style=\"float:${PLACE}\">"
+    if [[ "${QUERY[view_mode]}" = "dual" ]]; then
+        OFFSET=2
+    else
+        OFFSET=1
+    fi
+    PageLink "$((QUERY[page] - OFFSET))" "Prev"
+    #echo -n "</span>"
 }
 
 function PercentChange() {
-	local OFFSET=$1
-	local PLACE=$2
-	local PERCENT
-	PERCENT=$((QUERY[percent] + OFFSET))
-	if [[ "${PERCENT}" -ge 0 ]]; then
-		local SAVE_PERCENT
-		SAVE_PERCENT=${QUERY["percent"]}
-		QUERY["percent"]=${PERCENT}
-		echo -n "<a href=\"$(QueryLink)\">${OFFSET}%</a>"
-		QUERY["percent"]=${SAVE_PERCENT}
-	else
-		echo -n "${OFFSET}%"
-	fi
+    local OFFSET=$1
+    local PLACE=$2
+    local PERCENT
+    PERCENT=$((QUERY[percent] + OFFSET))
+    if [[ "${PERCENT}" -ge 0 ]]; then
+        local SAVE_PERCENT
+        SAVE_PERCENT=${QUERY["percent"]}
+        QUERY["percent"]=${PERCENT}
+        echo -n "<a href=\"$(QueryLink)\">${OFFSET}%</a>"
+        QUERY["percent"]=${SAVE_PERCENT}
+    else
+        echo -n "${OFFSET}%"
+    fi
+}
+
+function CreateCurrentPathFiles() {
+    DIR_NAME="$(dirname "${QUERY[cp]}")"
+    if [[ ! -e "${FBVVWB_CURRENT_DIR_FILES}" ]] || [[ "${DIR_NAME}" != $(head -n 1 "${FBVVWB_CURRENT_DIR_FILES}") ]]; then
+        echo "${DIR_NAME}" >"${FBVVWB_CURRENT_DIR_FILES}"
+        find -L "${DIR_NAME}" -mindepth 1 -maxdepth 1 -type f -not -name ".*" | sort -V >>"${FBVVWB_CURRENT_DIR_FILES}"
+    fi
+}
+
+function PrevArchiveLink() {
+    CreateCurrentPathFiles
+    if [[ ! -e "${FBVVWB_CURRENT_DIR_FILES}" ]]; then
+        echo "PreArc"
+        return
+    fi
+    TMP_CP=${QUERY["cp"]}
+    TMP_PAGE="${QUERY["page"]}"
+
+    QUERY["page"]="0"
+    QUERY["cp"]=$(grep -B 1 "${QUERY[cp]}" "${FBVVWB_CURRENT_DIR_FILES}" | head -n 1)
+    local NAME
+    NAME="$(basename "${QUERY[cp]}")"
+    echo -n "<a href=\"$(QueryLink)\">PreArc(${NAME})</a>"
+    QUERY["page"]="${TMP_PAGE}"
+    QUERY["cp"]="${TMP_CP}"
+}
+
+function NextArchiveLink() {
+    CreateCurrentPathFiles
+    if [[ ! -e "${FBVVWB_CURRENT_DIR_FILES}" ]]; then
+        echo "NexArc"
+        return
+    fi
+    TMP_CP=${QUERY["cp"]}
+    TMP_PAGE="${QUERY["page"]}"
+
+    QUERY["page"]="0"
+    QUERY["cp"]=$(grep -A 1 "${QUERY[cp]}" "${FBVVWB_CURRENT_DIR_FILES}" | tail -n 1)
+
+    local NAME
+    NAME=$(basename "${QUERY[cp]}")
+    echo -n "<a href=\"$(QueryLink)\">NexArc(${NAME})</a>"
+
+    QUERY["page"]="${TMP_PAGE}"
+    QUERY["cp"]="${TMP_CP}"
+}
+
+function AppendToBookmark() {
+    MODE="${QUERY[mode]}"
+    QUERY["mode"]="append_bookmark"
+    echo -n "<a href=\"$(QueryLink)\">Bookmark this page</a>"
+    QUERY["mode"]="${MODE}"
 }
 
 function NavigationBar() {
-	echo -n "<table width=100%><tr>"
-	if [[ "${QUERY[order]}" = "rl" ]]; then
-		echo -n "<td>"
-		NextLink "left"
-		echo -n "</td>"
-		for i in $(seq 5); do
-			echo -n "<td>"
-			JumpLink "+$((2 ** i))" "justify"
-			echo -n "</td>"
-		done
-		echo -n "<td>"
-		TailLink
-		echo -n "</td><td>"
-		echo "(${QUERY[page]}/$(GetImgListMax))"
-		echo -n "</td><td>"
-		HeadLink
-		echo -n "</td>"
-		for i in $(seq 5 | tac); do
-			echo -n "<td>"
-			JumpLink "-$((2 ** i))" "justify"
-			echo -n "</td>"
-		done
-		echo -n "<td>"
-		PrevLink "right"
-		echo -n "</td>"
-	else
-		PrevLink "left"
-		JumpLink "-10" "justify"
-		HeadLink
-		echo "(${QUERY[page]}/$(GetImgListMax))"
-		TailLink
-		JumpLink "+10" "justify"
-		NextLink "right"
-	fi
-	echo -n "</tr>"
-	echo -n "</table>"
-	echo -n "<table width=100%><tr>"
-	for i in "+1" "+5" "+10"; do
-		echo -n "<td>"
-		PercentChange "${i}"
-		echo -n "</td>"
-	done
-	local SAVE_PERCENT
-	SAVE_PERCENT=${QUERY["percent"]}
-	QUERY["percent"]="100"
-	echo -n "<td>"
-	echo -n "<a href=\"$(QueryLink)\">100%</a>"
-	echo -n "</td>"
-	QUERY["percent"]=${SAVE_PERCENT}
-	for i in "-10" "-5" "-1"; do
-		echo -n "<td>"
-		PercentChange "${i}"
-		echo -n "</td>"
-	done
-	echo -n "</tr></table>"
+    local NUM=5
+    NAV_BAR="<table width=100%><tr>"
+    if [[ "${QUERY[order]}" = "rl" ]]; then
+        NAV_BAR="${NAV_BAR}<td>$(NextLink "left")</td>"
+        for i in $(seq "${NUM}"); do
+            NAV_BAR="${NAV_BAR}<td>$(JumpLink "+$((2 ** i))")</td>"
+        done
+        NAV_BAR="${NAV_BAR}<td>$(TailLink)</td><td>(${QUERY[page]}/$(GetImgListMax))</td><td>$(HeadLink)</td>"
+        for i in $(seq "${NUM}" | tac); do
+            NAV_BAR="${NAV_BAR}<td>$(JumpLink "-$((2 ** i))")</td>"
+        done
+        NAV_BAR="${NAV_BAR}<td>$(PrevLink "right")</td>"
+    else
+        NAV_BAR="${NAV_BAR}<td>$(PrevLink "left")</td>"
+        for i in $(seq "${NUM}"); do
+            NAV_BAR="${NAV_BAR}<td>$(JumpLink "-$((2 ** i))")</td>"
+        done
+        NAV_BAR="${NAV_BAR}<td>$(HeadLink)</td><td>(${QUERY[page]}/$(GetImgListMax))</td><td>$(TailLink)</td>"
+        for i in $(seq "${NUM}" | tac); do
+            NAV_BAR="${NAV_BAR}<td>$(JumpLink "+$((2 ** i))")</td>"
+        done
+        NAV_BAR="${NAV_BAR}</td><td>$(NextLink "right")</td>"
+    fi
+    NAV_BAR="${NAV_BAR}</tr></table><table width=100%><tr>"
+    for i in "+1" "+5" "+10"; do
+        NAV_BAR="${NAV_BAR}<td>$(PercentChange "${i}")</td>"
+    done
+    local SAVE_PERCENT
+    SAVE_PERCENT=${QUERY["percent"]}
+    QUERY["percent"]="100"
+    NAV_BAR="${NAV_BAR}<td><a href=\"$(QueryLink)\">100%</a></td>"
+    QUERY["percent"]=${SAVE_PERCENT}
+    for i in "-10" "-5" "-1"; do
+        NAV_BAR="${NAV_BAR}<td>$(PercentChange "${i}")</td>"
+    done
+    NAV_BAR="${NAV_BAR}</tr></table>"
+
+    # For next and prev archive
+    NAV_BAR="${NAV_BAR}<table width=100%><tr> <td>$(PrevArchiveLink)</td> <td>$(AppendToBookmark)</td> <td>$(NextArchiveLink)</td> </tr></table>"
+    echo -n "${NAV_BAR}"
 }
 
 function ImgSrc() {
-	local PAGE=$1
-	local NUM=$2
-	local PERCENT=$3
+    local PAGE=$1
+    local NUM=$2
+    local PERCENT=$3
 
-	local IMG_PATH=$(GetImgPath "${PAGE}" "${NUM}")
-	# echo "<-- IMG_PATH=${IMG_PATH} -->"
-	echo "<img src=\"$(UrlPath "${IMG_PATH}")\" width=${PERCENT}%>"
+    local IMG_PATH=$(GetImgPath "${PAGE}" "${NUM}")
+    echo "<!--  ${IMG_PATH}  -->"
+    echo "<img src=\"$(UrlPath "${IMG_PATH}")\" width=${PERCENT}%>"
 }
 
 function ViewerSetting() {
-	local PAGE
-	PAGE=${QUERY["page"]}
-	if [[ "${QUERY[view_mode]}" == "dual" ]]; then
-		QUERY["page"]=$((PAGE - 1))
-		echo "<a href=\"$(QueryLink)\">Shift</a>"
-		QUERY["page"]=${PAGE}
-		ORDER=${QUERY["order"]}
-		if [[ "${QUERY[order]}" = "lr" ]]; then
-			QUERY["order"]="rl"
-			echo "<a href=\"$(QueryLink)\"><--</a>"
-		else
-			QUERY["order"]="lr"
-			echo "<a href=\"$(QueryLink)\">--></a>"
-		fi
-		QUERY["order"]=${ORDER}
-		QUERY["view_mode"]="single"
-		echo "<a href=\"$(QueryLink)\">Single Page</a>"
-	else
-		QUERY["view_mode"]="dual"
-		echo "<a href=\"$(QueryLink)\">Dual Page</a>"
-		QUERY["view_mode"]="single"
-	fi
+    local PAGE
+    PAGE=${QUERY["page"]}
+    if [[ "${QUERY[view_mode]}" == "dual" ]]; then
+        QUERY["page"]=$((PAGE - 1))
+        echo "<a href=\"$(QueryLink)\">Shift</a>"
+        QUERY["page"]=${PAGE}
+        ORDER=${QUERY["order"]}
+        if [[ "${QUERY[order]}" = "lr" ]]; then
+            QUERY["order"]="rl"
+            echo "<a href=\"$(QueryLink)\"><--</a>"
+        else
+            QUERY["order"]="lr"
+            echo "<a href=\"$(QueryLink)\">--></a>"
+        fi
+        QUERY["order"]=${ORDER}
+        QUERY["view_mode"]="single"
+        echo "<a href=\"$(QueryLink)\">Single Page</a>"
+        QUERY["view_mode"]="dual"
+    else
+        QUERY["view_mode"]="dual"
+        echo "<a href=\"$(QueryLink)\">Dual Page</a>"
+        QUERY["view_mode"]="single"
+    fi
 
+}
+
+function FileSize() {
+    local BYTE
+    BYTE=$(stat -c %s "${QUERY["cp"]}")
+    if [[ "${BYTE}" -le $((2 ** 10)) ]]; then
+        echo -n "${BYTE}[byte]"
+    elif [[ "${BYTE}" -le $((2 ** 20)) ]]; then
+        echo -n "$((BYTE / (2 ** 10))))[KB]"
+    elif [[ "${BYTE}" -le $((2 ** 30)) ]]; then
+        echo -n "$((BYTE / (2 ** 20)))[MB]"
+    else
+        echo -n "$((BYTE / (2 ** 30)))[GB]"
+    fi
 }
 
 function ImageViewer() {
-	#CreateImgIdPath
-	PAGE="${QUERY[page]}"
-	if [[ "${PAGE}" -ge "$(GetImgListMax)" ]]; then
-		PAGE=$(GetImgListMax)
-		if [[ "${QUERY[view_mode]}" == "dual" ]]; then
-			PAGE=$((PAGE - 1))
-		fi
-	fi
+    PAGE="${QUERY[page]}"
+    if [[ "${PAGE}" -ge "$(GetImgListMax)" ]]; then
+        PAGE=$(GetImgListMax)
+        if [[ "${QUERY[view_mode]}" = "dual" ]]; then
+            PAGE=$((PAGE - 1))
+        fi
+    fi
 
-	PERCENT="${QUERY[percent]}"
+    PERCENT="${QUERY[percent]}"
 
-	echo "<div style=\"text-align:center\">"
-	if [[ "${QUERY[view_mode]}" = "dual" ]]; then
-		if [[ "${QUERY[order]}" = "rl" ]]; then
-			LIST="1 0"
-		else
-			LIST="0 1"
-		fi
-		PERCENT=$((PERCENT / 2))
-		for i in ${LIST}; do
-			IMG_SRC=$(ImgSrc "$((QUERY[page] + i))" "${i}" "${PERCENT}")
-			# 0 -> -2, 1 -> +2
-			PageLink "$((QUERY[page] + 2 * (2 * i - 1)))" "${IMG_SRC}"
-		done
-	else
-		IMG_SRC=$(ImgSrc "${QUERY[page]}" "0" "${PERCENT}")
-		#echo "<!-page=${QUERY[page]}->"
-		PageLink "$((QUERY[page] + 1))" "${IMG_SRC}"
-	fi
-	echo "<br>"
-	NavigationBar
-	echo "</div>"
-	echo "<hr>"
-
-	echo "<div style=\"text-align:center\">"
-	ViewerSetting
-	echo "</div>"
-	echo "<hr>"
-	echo "<div style=\"text-align:center\">"
-	# If you go to upper directory.
-	# page is reset to empty.
-	unset QUERY["page"]
-	BackLink
-	TrashAskLink
-	Menu
-	echo "<hr>"
-	MoveToReadDirLink
-	MoveToAfterDirLink
+    echo "<div style=\"text-align:center\">"
+    if [[ "${QUERY[view_mode]}" = "dual" ]]; then
+        if [[ "${QUERY[order]}" = "rl" ]]; then
+            LIST="1 0"
+        else
+            LIST="0 1"
+        fi
+        PERCENT=$((PERCENT / 2))
+        for i in ${LIST}; do
+            IMG_SRC=$(ImgSrc "$((QUERY[page] + i))" "${i}" "${PERCENT}")
+            # 0 -> -2, 1 -> +2
+            PageLink "$((QUERY[page] + 2 * (2 * i - 1)))" "${IMG_SRC}"
+        done
+    else
+        echo "<!-- IV =  -->"
+        IMG_SRC=$(ImgSrc "${QUERY[page]}" "0" "${PERCENT}")
+        PageLink "$((QUERY[page] + 1))" "${IMG_SRC}"
+    fi
+    cat <<EOF
+<br>
+$(NavigationBar)
+</div>
+<hr>
+<div style="text-align:center">
+$(ViewerSetting)
+<hr>
+EOF
+    # If you go to upper directory.
+    # page is reset to empty.
+    unset QUERY["page"]
+    cat <<EOF
+$(MoveLinks)
+<hr>
+${QUERY[cp]}
+$(FileSize)
+<hr>
+</div>
+$(BackLink)
+<br>
+$(Menu)
+EOF
 }
 
 function VideoPlayer() {
-	echo "$(basename "${QUERY[cp]}")<br>"
-	HEIGHT=300
-	echo "<div style=\"text-align:center\">"
-	#echo "<video height=\"${HEIGHT}\" muted controls autoplay>"
-	echo "<video width=100% muted controls autoplay>"
-	echo "<source src=\"$(UrlPath "${QUERY[cp]}")\" type=\"video/mp4\">"
-	echo "</video>"
+    cat <<EOF
+$(basename "${QUERY[cp]}")<br>
+<div style="text-align:center">
+<video id="videoPlayer" width=100% muted controls autoplay playinline>
+<source src="$(UrlPath "${QUERY[cp]}")" type="video/mp4">
+</video>
+<button id="skipBackwardButton"><<</button>
+<button id="playPauseButton">|></button>
+<button id="skipForwardButton">>></button>
 
-	echo "</div>"
-	echo "<p>"
-	BackLink
-	echo "</p>"
+<br>
+<label for="skipAmount">Jump: </label>
+<select id="skipAmount">
+    <option value="1">1s</option>
+    <option value="3">3s</option>
+    <option value="5" selected>5s</option>
+    <option value="10">10s</option>
+    <option value="30">30s</option>
+    <option value="60">1m</option>
+    <option value="300">5m</option>
+    <option value="600">10m</option>
+</select>
+
+
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        var video = document.getElementById('videoPlayer');
+        var playPauseButton = document.getElementById('playPauseButton');
+        var skipForwardButton = document.getElementById('skipForwardButton');
+        var skipBackwardButton = document.getElementById('skipBackwardButton');
+
+		var skipAmountSelect = document.getElementById('skipAmount');
+        var skipButton = document.getElementById('skipButton');
+
+        playPauseButton.addEventListener('click', function () {
+            if (video.paused) {
+                video.play();
+                playPauseButton.textContent = '||';
+            } else {
+                video.pause();
+                playPauseButton.textContent = '|>';
+            }
+        });
+
+        skipForwardButton.addEventListener('click', function () {
+			var selectedSkipAmount = parseInt(skipAmountSelect.value, 10);
+            video.currentTime += selectedSkipAmount;
+        });
+
+        skipBackwardButton.addEventListener('click', function () {
+			var selectedSkipAmount = parseInt(skipAmountSelect.value, 10);
+            video.currentTime -= selectedSkipAmount;
+        });
+
+    });
+</script>
+</div>
+<p>$(BackLink)</p>
+EOF
 }
 
 function AudioPlayer() {
-	echo "$(basename "${QUERY[cp]}")<br>"
-	echo "<div style=\"text-align:center\">"
-	echo "<audio style=\"width:100%\" src=\"$(UrlPath "${QUERY[cp]}")\" controls autoplay align=\"center\"></audio>"
-	echo "</div>"
-	echo "<p>"
-	BackLink
-	echo "</p>"
+    cat <<EOF
+$(basename "${QUERY[cp]}")<br>
+<div style="text-align:center">
+<audio id="audioPlayer" style="width:100%" src="$(UrlPath "${QUERY[cp]}")" controls autoplay align="center"></audio>
+
+<button id="skipBackwardButton"><<</button>
+<button id="playPauseButton">|></button>
+<button id="skipForwardButton">>></button>
+
+<br>
+<label for="skipAmount">Jump: </label>
+<select id="skipAmount">
+    <option value="1">1s</option>
+    <option value="3">3s</option>
+    <option value="5" selected>5s</option>
+    <option value="10">10s</option>
+    <option value="30">30s</option>
+    <option value="60">1m</option>
+    <option value="300">5m</option>
+    <option value="600">10m</option>
+</select>
+
+
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        var audio = document.getElementById('audioPlayer');
+        var playPauseButton = document.getElementById('playPauseButton');
+        var skipForwardButton = document.getElementById('skipForwardButton');
+        var skipBackwardButton = document.getElementById('skipBackwardButton');
+
+		var skipAmountSelect = document.getElementById('skipAmount');
+        var skipButton = document.getElementById('skipButton');
+
+        playPauseButton.addEventListener('click', function () {
+            if (audio.paused) {
+                audio.play();
+                playPauseButton.textContent = '||';
+            } else {
+                audio.pause();
+                playPauseButton.textContent = '|>';
+            }
+        });
+
+        skipForwardButton.addEventListener('click', function () {
+			var selectedSkipAmount = parseInt(skipAmountSelect.value, 10);
+            audio.currentTime += selectedSkipAmount;
+        });
+
+        skipBackwardButton.addEventListener('click', function () {
+			var selectedSkipAmount = parseInt(skipAmountSelect.value, 10);
+            audio.currentTime -= selectedSkipAmount;
+        });
+
+    });
+</script>
+</div>
+<p>$(BackLink)</p>
+EOF
 }
 
 #
@@ -840,38 +1043,40 @@ function AudioPlayer() {
 #
 
 function FileViewer() {
-	if [[ "${CURRENT_PATH}" =~ .*\.mp4|.*\.avi|.*\.wmv|.*\.mkv ]]; then
-		VideoPlayer
-	elif [[ "${CURRENT_PATH}" =~ .*\.zip|.*\.rar|.*\.tar|.*\.tar\..*|.*\.ZIP ]]; then
-		QUERY["mode"]="manga_viewer"
-		CreateArcImgIdPath
-		ImageViewer
-	elif [[ "${CURRENT_PATH}" =~ .*\.jpg|.*\.png|.*\.jpeg|.*\.gif ]]; then
-		CreateDirImgIdPath
-		QUERY["mode"]="image_viewer"
-		ImageViewer
-	elif [[ "${CURRENT_PATH}" =~ .*\.mp3|.*\.flac|.*\.wav ]]; then
-		AudioPlayer
-	elif [[ "${CURRENT_PATH}" =~ .*\.pdf|.*\.PDF ]]; then
-		QUERY["mode"]="pdf_viewer"
-		echo "pdf" >"${FBVVWB_IMG_LIST}"
-		echo "${CURRENT_PATH}" >>"${FBVVWB_IMG_LIST}"
-		#echo "SEQ=$(pdfinfo "${CURRENT_PATH}" | grep -a "Pages" | tr -d ' ' | cut -d':' -f2)"
-		seq "$(pdfinfo "${CURRENT_PATH}" | grep "Pages" | tr -d ' ' | cut -d':' -f2)" >>"${FBVVWB_IMG_LIST}"
-		ImageViewer
-	elif [[ "${CURRENT_PATH}" =~ .*\.txt|.*\.TXT ]]; then
-		echo "<pre>"
-		cat "${CURRENT_PATH}"
-		echo "</pre>"
-		BackLink
+    case "${CURRENT_PATH}" in
+    *.mp4 | *.avi | *.wmv | *.mkv)
+        VideoPlayer
+        ;;
+    *.zip | *.rar | *.tar | *.tar.* | *.ZIP | *.cbz)
+        QUERY["mode"]="manga_viewer"
+        CreateArcImgIdPath
+        ImageViewer
+        ;;
+    *.jpg | *.png | *.jpeg | *.gif | *.bmp)
+        CreateDirImgIdPath
+        QUERY["mode"]="image_viewer"
+        ImageViewer
+        ;;
+    *.mp3 | *.flac | *.wav | *.m4a)
+        AudioPlayer
+        ;;
+    *.pdf | *.PDF)
+        echo -e "pdf\n${CURRENT_PATH}" >"${FBVVWB_IMG_LIST}"
+        seq "$(pdfinfo "${CURRENT_PATH}" | grep "Pages" | tr -d ' ' | cut -d':' -f2)" >>"${FBVVWB_IMG_LIST}"
+        ImageViewer
+        ;;
+    *\.txt | *\.TXT | *\.html | *\.md | *\.MD)
 
-	else
-		echo "Yet implemented to open this file.<br>"
-		echo "${CURRENT_PATH}<br>"
-		BackLink
-		echo "<br>"
-		# TrashAskLink
-	fi
+        echo "<pre>"
+        iconv -f $(nkf --guess "${CURRENT_PATH}") -t UTF8 "${CURRENT_PATH}"
+        echo "</pre>"
+        BackLink
+        ;;
+    *)
+        echo "Yet implemented to open this file.<br>"
+        echo "${CURRENT_PATH}<br>$(BackLink)<br>$(Menu)"
+        ;;
+    esac
 }
 
 #
@@ -879,31 +1084,44 @@ function FileViewer() {
 # -----------
 #
 function Menu() {
-	echo -n "<span style=\"float:right\">"
-	MODE=${QUERY["mode"]}
-	QUERY["mode"]="history"
-	echo -n "<a href=\"$(QueryLink)\">View History</a>"
+    QUERY["mode"]="search"
+    #<span style="float:left">
+    cat <<EOF
+<span>
+<form style="display:inline" action="$(QueryLink)" method="post">
+<input type="text" name="keyword">
+<input type="submit" value="Search">
+</form>
+EOF
+    QUERY["mode"]=${MODE}
+    MODE=${QUERY["mode"]}
+    QUERY["mode"]="history"
+    echo "<a href=\"$(QueryLink)\">History</a>"
 
-	#
-	# You can add your own Menu Link.
-	# Add function name to MENU_LINKS in config file.
-	# See CreateConfig for more detail.
-	#
-	for NAME in "${MENU_LINKS[@]}"; do
-		if [[ "$(type -t "${NAME}")" = "function" ]]; then
-			# Create sub-process to prevent variable from changing.
-			echo "$(eval "${NAME}")"
-		fi
-	done
+    QUERY["mode"]=${MODE}
+    MODE=${QUERY["mode"]}
+    QUERY["mode"]="bookmark"
+    echo "<a href=\"$(QueryLink)\">Bookmark</a>"
 
-	QUERY["mode"]="search"
-	echo -n "<form style=\"display:inline\" action=\"$(QueryLink)\" method=\"post\">"
-	echo -n "<input type=\"text\" name=\"keyword\">"
-	echo -n "<input type=\"submit\" value=\"Search\">"
-	echo -n "</form>"
+    QUERY["mode"]="links"
+    KEYWORD=${QUERY["keyword"]}
+    unset QUERY["keyword"]
+    echo "<a href=\"$(QueryLink)\">Links</a>"
+    unset QUERY["mode"]
+    QUERY["keyword"]=${KEYWORD}
 
-	echo "</span>"
-	QUERY["mode"]=${MODE}
+    #
+    # You can add your own Menu Link.
+    # Add function name to MENU_LINKS in config file.
+    # See CreateConfig for more detail.
+    #
+    for NAME in "${MENU_LINKS[@]}"; do
+        if [[ "$(type -t "${NAME}")" = "function" ]]; then
+            # Create sub-process to prevent variable from changing.
+            echo "$(eval "${NAME}")"
+        fi
+    done
+    echo "</span>"
 }
 
 #
@@ -911,16 +1129,33 @@ function Menu() {
 # --------------
 #
 function History() {
-	echo "<h2>History</h2>"
-	BackLink
-	echo "<ul>"
-	local COUNTER
-	COUNTER=0
-	while read -r line; do
-		QUERY["cp"]=${line}
-		echo "<li><a href=\"$(QueryLink)\">$(basename "${line}")</a></li>"
-	done < <(tac "${FBVVWB_MANGA_HISTORY}")
-	echo "</ul>"
+    echo "<h2>History</h2>"
+    BackLink
+    HIST="<ul>"
+    local COUNTER
+    COUNTER=0
+    while read -r line; do
+        QUERY["cp"]=${line}
+        HIST="${HIST}<li><a href=\"$(QueryLink)\">$(basename "${line}")</a></li>"
+    done < <(tac "${FBVVWB_MANGA_HISTORY}")
+    echo -n "${HIST}</ul>"
+    Menu
+}
+
+#
+# Link Mode
+# ---------------
+#
+function MoveDirLinks() {
+    echo "<h2>Links</h2>"
+    BackLink
+    DATA="<ul>"
+    for NAME in "${MOVE_DIRS[@]}"; do
+        QUERY["cp"]=${NAME}
+        DATA="${DATA}<li><a href=\"$(QueryLink)\">${NAME}</a></li>"
+    done
+    echo -n "${DATA}</ul>"
+    Menu
 }
 
 #
@@ -928,30 +1163,38 @@ function History() {
 # --------------
 #
 function Search() {
-	unset QUERY["mode"]
-	echo "<h2>Search results</h2>"
-	Menu
-	KEYWORD=${QUERY["keyword"]}
-	if [[ "${KEYWORD}" == "" ]]; then
-		UpLink
-		return
-	fi
-	echo "${KEYWORD}"
-	UpLink
-	echo "<ul>"
-	while read -r line; do
-		QUERY["cp"]=${line}
-		echo "<li><a href=\"$(QueryLink)\">${line}</a></li>"
-	done < <(locate -i "${KEYWORD}")
-	echo "</ul>"
+    unset QUERY["mode"]
+    echo "<h2>Search results</h2>"
+    Menu
+    KEYWORD=$(sed -e "s/+/ /g" <<<${QUERY["keyword"]})
+    if [[ "${KEYWORD}" == "" ]]; then
+        BackLink
+        return
+    fi
+    cat <<EOF
+Keyword:${KEYWORD}
+<br>$(BackLink)<br>
+EOF
+    echo "<ul>"
+    if [[ ! -e "${FBVVWB_SEARCH_LIST}" ]] || [[ "$(head -n 1 "${FBVVWB_SEARCH_LIST}")" != "${KEYWORD}" ]]; then
+        echo "${KEYWORD}" >"${FBVVWB_SEARCH_LIST}"
+        locate -i "${KEYWORD}" >>"${FBVVWB_SEARCH_LIST}"
+    fi
+    while read -r line; do
+        QUERY["cp"]=${line}
+        echo "<li><a href=\"$(QueryLink)\">${line}</a></li>"
+    done < <(tail -n +2 "${FBVVWB_SEARCH_LIST}")
+    echo "</ul>"
 }
 
 function SearchBackLink() {
-	QUERY["mode"]="search"
-	echo -n "<span style=\"float:left\">"
-	echo -n "<a href=\"$(QueryLink)\">Back</a>"
-	echo -n "</span>"
-	unset QUERY["mode"]
+    QUERY["mode"]="search"
+    cat <<EOF
+<span style="float:left">"
+<a href="$(QueryLink)">Back</a>"
+</span>"
+EOF
+    unset QUERY["mode"]
 }
 
 #
@@ -965,94 +1208,140 @@ cat <<EOF
 <html>
 <head>
 <meta charset="UTF-8">
+<style>
+    button {
+        margin: 30px;
+        padding: 15px;
+        font-size: 30px;
+    }
+    input {
+        margin: 20px;
+        padding: 5px;
+        font-size: 25px;
+    }
+    select {
+        margin: 5px;
+        padding: 10px;
+        font-size: 30px;
+    }
+</style>
 <title>${CURRENT_PATH}</title>
 </head>
-<body bgcolor="black" text="gray" link="gray" vlink="gray" alink="gray">
+<body bgcolor="gray" text="black" link="black" vlink="black" alink="black" style="font-size:30px;">
 EOF
 
 # Mode selecter for special page.
 case "${QUERY[mode]}" in
 history)
-	unset QUERY["mode"]
-	History
-	;;
+    unset QUERY["mode"]
+    History
+    ;;
+links)
+    unset QUERY["mode"]
+    unset QUERY["keyword"]
+    MoveDirLinks
+    ;;
+append_bookmark)
+    echo "<div style=\"text-align:center\">"
+    echo "Append ${QUERY[cp]}, Page ${QUERY[page]} to Bookmark."
+    QUERY["mode"]="default"
+    LINK=$(QueryLink)
+    DATE=$(date +'%Y/%m/%d %H:%M:%S')
+    PAGE=$(sed -e 's/.*page=\([^\&]*\)\&.*/\1/' <<<"${LINK}")
+    NAME=$(sed -e 's/.*cp=\([^\&]*\)\&.*/\1/' <<<"${LINK}")
+    sed -i "/${NAME}/d" "${FBVVWB_BOOKMARK}"
+    echo "${DATE},${NAME},${PAGE},${LINK}" >>"${FBVVWB_BOOKMARK}"
+    echo "<p>"
+    BackLink
+    Menu
+    echo "<p></div>"
+    ;;
+bookmark)
+    echo "<h2>Bookmark</h2>"
+    BackLink
+    echo "<br>"
+    Menu
+    echo "<ul>"
+    while IFS=, read -r DATE NAME PAGE LINK; do
+        echo "<li><a href=\"${LINK}\">${DATE}, Page${PAGE}, ${NAME}</a></li>"
+    done <<<"$(tac "${FBVVWB_BOOKMARK}")"
+    echo "</ul>"
+    ;;
 search)
-	Search
-	;;
-trash_ask)
-	echo "<div style=\"text-align:center\">"
-	echo "<p>Delete  ${QUERY[cp]}.</p>"
-	echo "<p>Are you sure?</p>"
-	echo "<p>"
-	QUERY["mode"]='trash'
-	echo "<a href=\"$(QueryLink)\">Delete</a>"
-	unset QUERY["mode"]
-	echo "<a href=\"$(QueryLink)\">Cancel</a>"
-	echo "</p>"
-	echo "</div>"
-	;;
-trash)
-	unset QUERY["mode"]
-	echo "<div style=\"text-align:center\">"
-	if [[ -f "${QUERY[cp]}" ]]; then
-		TrashCommand "${QUERY[cp]}"
-		echo "Trash ${QUERY[cp]}"
-	elif [[ -d "${QUERY[cp]}" ]]; then
-		echo "${QUERY[cp]} is directory.<br>For security, deleteing directory is not allowed."
-	else
-		echo "${QUERY[cp]}<br> does not exist."
-	fi
-	echo "</div>"
-	UpLink
-	;;
-after)
-	if [[ -f "${CURRENT_PATH}" ]]; then
-		if [[ -d "${AFTER_DIRECTORY}" ]]; then
-			echo "mv ${CURRENT_PATH} ${AFTER_DIRECTORY}"
-			mv "${CURRENT_PATH}" "${AFTER_DIRECTORY}"
-		else
-			echo "AFTER_DIRECTORY is not set."
-			echo "<p>${AFTER_DIRECTORY}</p>"
-			echo "<br>change config file."
-		fi
-	else
-		echo "${CURRENT_PATH} is not file."
-	fi
-	unset QUERY["mode"]
-	UpLink
-	;;
-read)
-	if [[ -f "${CURRENT_PATH}" ]]; then
-		if [[ -d "${READ_DIRECTORY}" ]]; then
-			echo "mv ${CURRENT_PATH} ${READ_DIRECTORY}"
-			mv "${CURRENT_PATH}" "${READ_DIRECTORY}"
-		else
-			echo "READ_DIRECTORY is not set."
-			echo "<p>${READ_DIRECTORY}</p>"
-			echo "<br>change config file."
-		fi
-	else
-		echo "${CURRENT_PATH} is not file."
-	fi
-	unset QUERY["mode"]
-	UpLink
-	;;
+    Search
+    ;;
+move_ask)
+    echo "<div style=\"text-align:center\">"
+    BUTTON_NAME="Move"
+    if [[ "${QUERY[move]}" = "trash" ]]; then
+        echo -n "<p>Trash</p><p>${QUERY[cp]} "
+        FileSize
+        echo ".<p>"
+        BUTTON_NAME="Trash"
+    else
+        echo -n "<p>${QUERY[cp]} "
+        FileSize
+        "</p>"
+        echo -n "<p>|</p><p>V</p><p>${QUERY[move]}</p>"
+        echo -n "<p>Move $(basename "${QUERY[cp]}") to ${QUERY[move]} "
+        FileSize
+        echo -n "<p>"
+    fi
+    echo -n "<p>Are you sure?</p><table width=100%><tr><td>"
+    QUERY["mode"]='move'
+    echo -n "<a href=\"$(QueryLink)\">${BUTTON_NAME}</a></td><td>"
+    unset QUERY["mode"]
+    unset QUERY["move"]
+    echo -n "<a href=\"$(QueryLink)\">Cancel</a></td></tr></table></div>"
+    ;;
+move)
+    echo "<div style=\"text-align:center\">"
+    if [[ -d "${QUERY[move]}" ]]; then
+        echo -n "<p>mv ${QUERY[cp]} ${QUERY[move]}</p>"
+        mv "${QUERY[cp]}" "${QUERY[move]}"
+    elif [[ "${QUERY[move]}" = "trash" ]]; then
+        echo "<p>trash ${QUERY[cp]}</p>"
+        TrashCommand "${QUERY[cp]}"
+    else
+        echo "No such directory.<p>${QUERY[move]}</p><p>change config file.</p>"
+    fi
+    unset QUERY["mode"]
+    unset QUERY["move"]
+    cat <<EOF
+<table width=100%><tr>
+<table width=100%><tr>
+<td> $(PrevArchiveLink) </td>
+<td> $(NextArchiveLink) </td>
+</td></tr></table>
+$(BackLink)
+$(Menu)
+</div>
+EOF
+    ;;
+default | image_viewer | manga_viewer)
+    if [[ -d "${CURRENT_PATH}" ]]; then
+        FileBrowser
+    elif [[ -f "${CURRENT_PATH}" ]]; then
+        FileViewer
+    else
+        cat <<EOF
+-d -f failed<br>
+${CURRENT_PATH}
+<p>
+<table width=100%><tr>
+<table width=100%><tr>
+<td> $(PrevArchiveLink) </td>
+<td> $(NextArchiveLink) </td>
+</td></tr></table>
+</p>
+<p> $(BackLink) </p>
+$(Menu)
+EOF
+    fi
+    ;;
 *)
-	if [[ -d "${CURRENT_PATH}" ]]; then
-		FileBrowser
-	elif [[ -f "${CURRENT_PATH}" ]]; then
-		FileViewer
-		#elif [[ -e "${CURRENT_PATH}" ]];then
-		#echo "-e success<br>"
-		#echo "${CURRENT_PATH}"
-	else
-		echo "-d -f failed<br>"
-		echo "${CURRENT_PATH}"
-		echo "<p>"
-		UpLink
-		echo "</p>"
-	fi
-	;;
+    echo "No Such Mode. ${QUERY[mode]}"
+    ;;
 esac
 
 # print footer
@@ -1158,3 +1447,6 @@ EOF
 # </IfModule>
 #
 # ```
+
+## TODO
+# Some japanese directory or file cannot open.

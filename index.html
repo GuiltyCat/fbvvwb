@@ -1,0 +1,41 @@
+<!DOCTYPEe html>
+<html>
+<meta charset="UTF-8">
+<style>
+    button {
+        margin: 30px;
+        padding: 15px;
+        font-size: 30px;
+    }
+    input {
+        margin: 20px;
+        padding: 5px;
+        font-size: 25px;
+    }
+    select {
+        margin: 5px;
+        padding: 10px;
+        font-size: 30px;
+    }
+</style>
+<head>
+    <title>Hello</title>
+</head>
+
+<body bgcolor="gray" text="black" link="black" vlink="black" alink="black" style="font-size:30px">
+    <div style="text-align:center">
+        <h1>Hello</h1>
+        <form action="/cgi-bin/index.bash" method="post">
+            <table align="center" style="font-size:30px">
+                <tr>
+                    <td>UserName</td><td>:<input type="text" name="username"></td>
+                </tr><tr>
+                    <td>Password</td><td>:<input type="password" name="password"></td>
+                </tr>
+            </table>
+            <button type="submit">Login</button>
+        </form>
+    </div>
+</body>
+
+</html>
