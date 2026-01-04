@@ -162,7 +162,7 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
 
 @app.get("/short_lived_token")
 async def get_short_lived_token(token: str = Depends(oauth2_scheme)):
-    access_token_expires = timedelta(minutes=1)
+    access_token_expires = timedelta(minutes=60)
     # access_token_expires = timedelta(seconds=3)
     access_token = create_short_lived_token(
         data={"sub": token}, expires_delta=access_token_expires

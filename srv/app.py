@@ -1,68 +1,12 @@
 import streamlit as st
+from streamlit_local_storage import LocalStorage
 import requests
 
 from archive import Archive
+from audio import audio_html
 
 
-def audio_html(file):
-    return (
-        f"""
-<div style="text-align:center">
-<audio id="audioPlayer" style="width:100%" src="{file}" controls autoplay align="center"></audio>
-
-<button id="skipBackwardButton"><<</button>
-<button id="playPauseButton">|></button>
-<button id="skipForwardButton">>></button>
-
-<br>
-<label for="skipAmount">Jump: </label>
-<select id="skipAmount">
-    <option value="1">1s</option>
-    <option value="3">3s</option>
-    <option value="5" selected>5s</option>
-    <option value="10">10s</option>
-    <option value="30">30s</option>
-    <option value="60">1m</option>
-    <option value="300">5m</option>
-    <option value="600">10m</option>
-</select>
-"""
-        + """\
-<script>
-    document.addEventListener('DOMContentLoaded', function () {
-        var audio = document.getElementById('audioPlayer')
-        var playPauseButton = document.getElementById('playPauseButton')
-        var skipForwardButton = document.getElementById('skipForwardButton')
-        var skipBackwardButton = document.getElementById('skipBackwardButton')
-
-        var skipAmountSelect = document.getElementById('skipAmount')
-        var skipButton = document.getElementById('skipButton')
-
-        playPauseButton.addEventListener('click', function() {
-            if (audio.paused) {
-                audio.play()
-                playPauseButton.textContent= '||'
-            } else {
-                audio.pause()
-                playPauseButton.textContent= '|>'
-            }
-        })
-
-        skipForwardButton.addEventListener('click', function() {
-            var selectedSkipAmount = parseInt(skipAmountSelect.value, 10)
-            audio.currentTime += selectedSkipAmount
-        })
-
-        skipBackwardButton.addEventListener('click', function() {
-            var selectedSkipAmount = parseInt(skipAmountSelect.value, 10)
-            audio.currentTime -= selectedSkipAmount
-        })
-
-    });
-</script>
-</div>
-"""
-    )
+local_storage = LocalStorage()
 
 
 class Request:
@@ -112,7 +56,7 @@ submit = form.form_submit_button("Login")
 if username == "" or password == "":
     st.stop()
 
-req = Request("http://localhost:8000", username, password)
+req = Request("http://192.168.1.10:8000", username, password)
 
 if not req.token:
     st.error("Invalid username or password")
@@ -120,7 +64,11 @@ if not req.token:
 
 current_dir = st.session_state.get("current_dir")
 if current_dir is None:
-    current_dir = req.parent()
+    current_dir = local_storage.getItem("current_dir")
+    if current_dir is None:
+        current_dir = req.parent()
+else:
+    local_storage.setItem("current_dir", current_dir)
 
 archive = Archive(current_dir)
 
