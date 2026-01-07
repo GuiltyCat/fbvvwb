@@ -1,5 +1,5 @@
 import { CONFIG } from './config.js';
-import { AuthService } from './auth.service.js';
+import { AuthService } from '../services/auth.service.js';
 
 export class ApiClient {
     static async request(method, path, body) {

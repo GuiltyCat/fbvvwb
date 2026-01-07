@@ -3,9 +3,11 @@ import time
 
 
 def main():
-    api = subprocess.Popen(["./venv/bin/python", "./api.py"])
+    api = subprocess.Popen(["../venv/bin/python", "./api.py"], cwd="./server")
     time.sleep(1)
-    app = subprocess.Popen(["./venv/bin/python", "-m", "http.server", "8080" ,"-d", "./client"])
+    app = subprocess.Popen(
+        ["./venv/bin/python", "-m", "http.server", "8080", "-d", "./client"]
+    )
 
     try:
         while True:

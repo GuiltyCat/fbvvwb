@@ -1,6 +1,7 @@
-import { Dashboard } from './Dashboard.js';
-import { AuthService } from './auth.service.js';
-import { LoginComponent } from './LoginComponent.js';
+import { Dashboard } from './components/Dashboard.js';
+import { LoginComponent } from './components/LoginComponent.js';
+
+import { AuthService } from './services/auth.service.js';
 
 
 const root = document.getElementById('app');

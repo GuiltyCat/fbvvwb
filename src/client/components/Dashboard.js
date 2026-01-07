@@ -1,6 +1,6 @@
-import { AuthService } from './auth.service.js';
-import { FileService } from './file.service.js';
-import { FileViewer } from './FileViewer.js';
+import { AuthService } from '../services/auth.service.js';
+import { FileService } from '../services/file.service.js';
+import { FileViewer } from './viewers/FileViewer.js';
 import { FileList } from './FileList.js';
 export class Dashboard {
     constructor(root) {
