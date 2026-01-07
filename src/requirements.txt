@@ -5,9 +5,8 @@ pydantic
 pwdlib[argon2]
 pyjwt
 python-dotenv
-streamlit
-streamlit-local-storage
 requests
 rarfile
 py7zr
 natsort
+send2trash

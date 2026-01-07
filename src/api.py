@@ -5,6 +5,7 @@ import jwt
 from jwt.exceptions import PyJWTError
 from pydantic import BaseModel
 from pwdlib import PasswordHash
+import send2trash
 
 
 from fastapi import FastAPI
@@ -12,6 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi import Depends, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
 import os
 from dotenv import load_dotenv
 
@@ -45,6 +47,14 @@ password_hash = PasswordHash.recommended()
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 
 app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 class Token(BaseModel):
@@ -160,9 +170,9 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
     return {"access_token": access_token, "token_type": "bearer"}
 
 
-@app.get("/short_lived_token")
+@app.post("/short_lived_token")
 async def get_short_lived_token(token: str = Depends(oauth2_scheme)):
-    access_token_expires = timedelta(minutes=60)
+    access_token_expires = timedelta(minutes=1)
     # access_token_expires = timedelta(seconds=3)
     access_token = create_short_lived_token(
         data={"sub": token}, expires_delta=access_token_expires
@@ -197,6 +207,14 @@ async def file(path: Path, token: str = Depends(check_short_lived_token)):
         #     return StreamingResponse(
         #         BytesIO(path.read_bytes()), media_type="application/octet-stream"
         #     )
+
+
+@app.delete("/file")
+async def delete_file(path: Path, token: str = Depends(oauth2_scheme)):
+    if path.exists():
+        send2trash.send2trash(path)
+    else:
+        raise HTTPException(status_code=404, detail="File not found")
 
 
 if __name__ == "__main__":
